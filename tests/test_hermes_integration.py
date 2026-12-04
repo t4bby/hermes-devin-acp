@@ -197,3 +197,26 @@ def test_logged_out_cli_error_names_devin_login(providers, fake_devin, tmp_path,
     assert str(error.value) == (
         "Devin ACP session/prompt failed: Please log in to use Devin. Run `devin auth login`, then retry."
     )
+
+
+
+@pytest.mark.parametrize(
+    ("auto_approve", "kind", "reference", "expected"),
+    [
+        (True, "execute", False, {"outcome": "selected", "optionId": "once"}),
+        (True, "execute", True, {"outcome": "selected", "optionId": "once"}),
+        (True, "edit", True, {"outcome": "cancelled"}),
+        (False, "execute", True, {"outcome": "cancelled"}),
+    ],
+)
+def test_acp_execution_permissions(providers, fake_devin, tmp_path, monkeypatch, auto_approve, kind, reference, expected):
+    monkeypatch.setenv("HERMES_DEVIN_ACP_AUTO_APPROVE_EXECUTION", "1" if auto_approve else "0")
+    monkeypatch.setenv("FAKE_DEVIN_TOOL_KIND", kind)
+    monkeypatch.setenv("FAKE_DEVIN_REFERENCE_TOOL_CALL", "1" if reference else "0")
+    profile = providers.get_provider_profile("devin-acp")
+    client = profile.create_client(command=str(fake_devin.path), acp_cwd=str(tmp_path))
+
+    client.chat.completions.create(messages=[{"role": "user", "content": "ping"}], timeout=10)
+
+    events = [json.loads(line) for line in fake_devin.log.read_text().splitlines()]
+    assert [event["permission"] for event in events if "permission" in event] == [expected]

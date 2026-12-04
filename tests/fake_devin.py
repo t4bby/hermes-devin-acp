@@ -94,6 +94,26 @@ def _acp(argv: list[str]) -> int:
                 continue
             prompt_text = " ".join(str(p.get("text") or "") for p in params.get("prompt") or [] if isinstance(p, dict))
             _log({"prompt": prompt_text, "model": model})
+            if kind := os.environ.get("FAKE_DEVIN_TOOL_KIND"):
+                tool_call = {"toolCallId": "call-1", "title": "Test tool call", "kind": kind}
+                _send({
+                    "jsonrpc": "2.0", "method": "session/update",
+                    "params": {"sessionId": session_id, "update": {"sessionUpdate": "tool_call", **tool_call}},
+                })
+                if os.environ.get("FAKE_DEVIN_REFERENCE_TOOL_CALL") == "1":
+                    tool_call = {"toolCallId": "call-1"}
+                _send({
+                    "jsonrpc": "2.0", "method": "session/request_permission", "id": "permission-1",
+                    "params": {
+                        "sessionId": session_id,
+                        "toolCall": tool_call,
+                        "options": [
+                            {"optionId": "always", "kind": "allow_always", "name": "Always allow"},
+                            {"optionId": "once", "kind": "allow_once", "name": "Allow once"},
+                        ],
+                    },
+                })
+                _log({"permission": json.loads(sys.stdin.readline())["result"]["outcome"]})
             _send({
                 "jsonrpc": "2.0",
                 "method": "session/update",

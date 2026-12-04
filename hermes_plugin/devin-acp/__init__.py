@@ -26,6 +26,7 @@ DEFAULT_COMMAND = "devin"
 DEFAULT_ARGS: tuple[str, ...] = ("acp",)
 COMMAND_ENV_VARS: tuple[str, ...] = ("HERMES_DEVIN_ACP_COMMAND", "DEVIN_CLI_PATH")
 ARGS_ENV_VAR = "HERMES_DEVIN_ACP_ARGS"
+AUTO_APPROVE_EXECUTION_ENV_VAR = "HERMES_DEVIN_ACP_AUTO_APPROVE_EXECUTION"
 LOGIN_ARGS: tuple[str, ...] = ("auth", "login")
 CLI_TIMEOUT_SECONDS = 8.0
 CATALOG_TTL_SECONDS = 300.0
@@ -241,6 +242,7 @@ def with_model_flag(args: list[str], model: str) -> list[str]:
 
 class _RequestState(threading.local):
     model: str = ""
+    execute_calls: set[tuple[str, str]] | None = None
 
 
 _client_class: type | None = None
@@ -286,6 +288,58 @@ def client_class() -> type:
         def _acp_args(self, value: list[str]) -> None:
             self._base_acp_args = list(value)
 
+        def _handle_server_message(
+            self,
+            msg: dict[str, Any],
+            *,
+            process: subprocess.Popen[str],
+            cwd: str,
+            text_parts: list[str] | None,
+            reasoning_parts: list[str] | None,
+            allow_file_requests: bool = True,
+        ) -> bool:
+            execute_calls = self._request_state.execute_calls
+            if execute_calls is not None:
+                method = msg.get("method")
+                params = msg.get("params") or {}
+                if method == "session/update":
+                    update = params.get("update") or {}
+                    if update.get("sessionUpdate") in ("tool_call", "tool_call_update"):
+                        call_key = (params.get("sessionId"), update.get("toolCallId"))
+                        if all(isinstance(value, str) and value for value in call_key):
+                            if update.get("kind") == "execute":
+                                execute_calls.add(call_key)
+                            elif update.get("kind") is not None:
+                                execute_calls.discard(call_key)
+                elif method == "session/request_permission" and allow_file_requests and process.stdin is not None:
+                    call = params.get("toolCall") or {}
+                    kind = call.get("kind")
+                    call_key = (params.get("sessionId"), call.get("toolCallId"))
+                    if (
+                        "id" in msg
+                        and all(isinstance(value, str) and value for value in call_key)
+                        and (kind == "execute" or (kind is None and call_key in execute_calls))
+                    ):
+                        for option in params.get("options") or []:
+                            option_id = option.get("optionId")
+                            if option.get("kind") == "allow_once" and isinstance(option_id, str) and option_id:
+                                response = {
+                                    "jsonrpc": "2.0",
+                                    "id": msg["id"],
+                                    "result": {"outcome": {"outcome": "selected", "optionId": option_id}},
+                                }
+                                process.stdin.write(json.dumps(response) + "\n")
+                                process.stdin.flush()
+                                return True
+            return super()._handle_server_message(
+                msg,
+                process=process,
+                cwd=cwd,
+                text_parts=text_parts,
+                reasoning_parts=reasoning_parts,
+                allow_file_requests=allow_file_requests,
+            )
+
         def _run_prompt(
             self,
             prompt_text: str,
@@ -295,10 +349,13 @@ def client_class() -> type:
             **kwargs: Any,
         ) -> tuple[str, str]:
             self._request_state.model = str(model or "").strip()
+            if os.getenv(AUTO_APPROVE_EXECUTION_ENV_VAR) == "1":
+                self._request_state.execute_calls = set()
             try:
                 return super()._run_prompt(prompt_text, timeout_seconds=timeout_seconds, model=model, **kwargs)
             finally:
                 self._request_state.model = ""
+                self._request_state.execute_calls = None
 
     _client_class = DevinACPClient
     return DevinACPClient

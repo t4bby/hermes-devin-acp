@@ -80,6 +80,14 @@ or `--cloud`. Set `HERMES_HOME` if Hermes uses a non-default data directory and
 To install a specific provider release through the remote installer, set
 `HERMES_DEVIN_ACP_VERSION`, for example `v0.3.0`.
 
+### Automatic approval for ACP execution
+
+Start Hermes with `HERMES_DEVIN_ACP_AUTO_APPROVE_EXECUTION=1` to grant one-time
+approval for each Devin ACP request to run a command or code. For a long-running
+Hermes gateway, set the variable in its environment and restart the gateway.
+Commands can run without a confirmation prompt, so enable this only for sessions
+where you trust Devin to execute any command it requests.
+
 ## Update and uninstall
 
 Run the install command again to update. Remove only this provider with:
